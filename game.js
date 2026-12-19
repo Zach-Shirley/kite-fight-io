@@ -161,13 +161,13 @@
 
     // Attack: aim just behind a nearby rival's kite, where a crossing cuts them loose.
     if (elapsed > SAFE_SECONDS && k.mood > 0.3) {
-      let prey = null, pd = 430 * 430;
+      let prey = null, pd = 340 * 340;
       for (const o of kites) {
         if (o === k || !o.alive || o.trail.length < 6) continue;
         const d = dist2(o.x, o.y, k.x, k.y);
         if (d < pd) { pd = d; prey = o; }
       }
-      if (prey && Math.random() < 0.5 + k.mood * 0.4) {
+      if (prey && Math.random() < 0.18 + k.mood * 0.3) {
         const p = prey.trail[Math.min(prey.trail.length - 1, 4 + Math.floor(Math.random() * 5))];
         k.tx = p.x + (p.x - k.x) * 0.6;
         k.ty = p.y + (p.y - k.y) * 0.6;
