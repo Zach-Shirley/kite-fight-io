@@ -1,6 +1,6 @@
 # Kite Fight.io
 
-**Status: playable v1** (first build, 2026-12-18). One arena, bots only.
+**Status: playable v1.1** (built 2026-12-18). One arena, bots only.
 
 **Play:** https://zach-shirley.github.io/kite-fight-io/
 
@@ -8,9 +8,9 @@ An original .io-style arena game. You fly a kite in a round sky against 24 bot k
 
 ## How to play
 
-- **Steer** with the mouse, or by dragging a finger on a touch screen. The kite flies toward the pointer.
+- **Steer** with the mouse: the kite flies toward the pointer. On a touch screen, drag anywhere like a joystick.
 - **Cut:** fly your kite across a rival's string.
-  - Cross the bright part near their kite (the first 30% of the string) and they are cut loose and out of the round.
+  - Cross the bright part near their kite (the first 22% of the string) and they are cut loose and out of the round.
   - Cross it further back and you snip the end off. The cut length scatters as wind streaks.
 - **Grow:** fly through white wind streaks to lengthen your string. The leaderboard ranks kites by string length.
 - **Boost:** hold the mouse button, Space, or the BOOST button. It burns string for speed.
@@ -27,10 +27,20 @@ python -m http.server 8080
 
 ## Verification
 
-See the commit history for what was checked at each version. For v1:
+All testing was muted. There are no automated tests; checks were run in a browser with a scripted pilot that drives the real game through a test hook (`window.__kite`), which can advance a round faster than real time.
 
-- The game was loaded in a browser with sound muted, and a round was started and left running with a scripted pilot.
-- Not tested: real phones, sound by ear, difficulty and balance against real players, long sessions.
+**v1.1 (2026-12-18):**
+- **Full rounds:** 120 rounds were flown to their end by two scripted pilots (one that hunts strings, one that dodges and collects). All four endings were reached and showed the right screen:
+  - win as the last kite flying;
+  - win on time with the longest string;
+  - loss on time;
+  - cut loose.
+- **Pace:** with the dodging pilot, a median of 13 of 25 kites were still flying at the one-minute mark. Before the tuning in this version, the sky often emptied in under a minute.
+- **Touch at 375x812,** using synthetic touch pointer events (not a real finger): the joystick steered up, right, down and left; BOOST engaged and released on a second touch while steering; the HUD pills did not overlap; the start card fit the screen.
+- **Mouse:** steering and boost were re-checked on desktop.
+- No console errors in any of the above.
+
+**Not tested:** a real phone or a real finger, sound by ear, difficulty against real players, long sessions, frame rate (the test machine was heavily loaded).
 
 ## Known limitations
 

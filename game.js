@@ -23,7 +23,7 @@
   const STREAK_GAIN = 16;
   const STREAKS = 150;
   const SAFE_SECONDS = 3; // nobody can be cut right after the round starts
-  const KILL_ZONE = 0.3; // crossing the first 30% of a string (from the kite) cuts the kite loose
+  const KILL_ZONE = 0.22; // crossing the first 30% of a string (from the kite) cuts the kite loose
 
   const COLORS = ['#ff5a4d', '#ffb02e', '#35c46a', '#9b6bff', '#ff6fb5', '#12b5c9', '#f5e04a', '#ff8a3d', '#5d7bff', '#3fd1a0', '#e0457b', '#8fd14f'];
   const NAMES = ['Gale', 'Zephyr', 'Squall', 'Breezy', 'Updraft', 'Mistral', 'Sirocco', 'Tailwind', 'Gusty', 'Nimbus', 'Cirrus', 'Drift', 'Whirl', 'Skylark', 'Swift', 'Kestrel', 'Windy', 'Loft', 'Soar', 'Thermal', 'Flutter', 'Ribbon', 'Dart', 'Swoop', 'Halo', 'Vane', 'Pennant', 'Streamer'];
@@ -167,7 +167,7 @@
         const d = dist2(o.x, o.y, k.x, k.y);
         if (d < pd) { pd = d; prey = o; }
       }
-      if (prey && Math.random() < 0.18 + k.mood * 0.3) {
+      if (prey && Math.random() < 0.1 + k.mood * 0.22) {
         const p = prey.trail[Math.min(prey.trail.length - 1, 4 + Math.floor(Math.random() * 5))];
         k.tx = p.x + (p.x - k.x) * 0.6;
         k.ty = p.y + (p.y - k.y) * 0.6;
@@ -301,7 +301,7 @@
     const newBest = score > best;
     if (newBest) { best = score; localStorage.setItem(KEY + '-best', String(best)); }
     $('endTitle').textContent = won ? 'You win!' : player.alive ? 'Round over' : 'Cut loose';
-    $('endText').textContent = `${text} String ${score}, ${player.cuts} cut${player.cuts === 1 ? '' : 's'}${player.alive ? `, rank ${rank} of ${kites.filter((k) => k.alive).length} still flying` : ''}.`;
+    $('endText').textContent = `${text} String ${score}, ${player.cuts} cut${player.cuts === 1 ? '' : 's'}${player.alive && kites.filter((k) => k.alive).length > 1 ? `, rank ${rank} of ${kites.filter((k) => k.alive).length} still flying` : ''}.`;
     $('endBest').textContent = (newBest ? 'New best string: ' : 'Best string: ') + best;
     if (won) [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 220, 'triangle', 0.06), i * 130));
     setTimeout(() => { $('end').hidden = false; }, won ? 500 : 900);
@@ -364,7 +364,7 @@
     ctx.fillRect(0, 0, W, H);
 
     const cam = player || { x: 0, y: 0 };
-    const zoom = Math.max(0.55, Math.min(1, Math.min(W, H) / 720));
+    const zoom = Math.max(0.7, Math.min(1, Math.min(W, H) / 620));
 
     // Clouds drift behind everything, slower than the kites (parallax).
     ctx.fillStyle = 'rgba(255,255,255,0.55)';
@@ -449,6 +449,14 @@
 
     // Minimap.
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    // The touch joystick, shown where the finger is steering from.
+    if (stick && running) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(stick.ox, stick.oy, 56, 0, 7); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.beginPath(); ctx.arc(stick.x, stick.y, 20, 0, 7); ctx.fill();
+    }
     const mr = Math.min(52, W * 0.11), mx = W - mr - 12, my = H - mr - 14 - (matchMedia('(hover: none)').matches ? 104 : 0);
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
     ctx.beginPath(); ctx.arc(mx, my, mr, 0, 7); ctx.fill();
@@ -478,9 +486,28 @@
     const dx = clientX - W / 2, dy = clientY - H / 2;
     if (dx * dx + dy * dy > 64) { steer.x = dx; steer.y = dy; }
   }
-  canvas.addEventListener('pointermove', (e) => aim(e.clientX, e.clientY));
-  canvas.addEventListener('pointerdown', (e) => { aim(e.clientX, e.clientY); if (e.pointerType === 'mouse') boosting = true; });
-  window.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') boosting = false; });
+  // Mouse: the kite flies toward the pointer. Touch: drag anywhere like a joystick, so a thumb
+  // resting at the bottom of the screen can still steer in every direction.
+  let stick = null; // { id, ox, oy, x, y } while a finger is steering
+  const dragSteer = (e) => {
+    stick.x = e.clientX; stick.y = e.clientY;
+    let dx = stick.x - stick.ox, dy = stick.y - stick.oy;
+    const d = Math.hypot(dx, dy);
+    if (d > 10) { steer.x = dx; steer.y = dy; }
+    // The origin trails the finger, so reversing direction never needs a long drag back.
+    if (d > 56) { stick.ox = stick.x - (dx / d) * 56; stick.oy = stick.y - (dy / d) * 56; }
+  };
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') return aim(e.clientX, e.clientY);
+    if (stick && e.pointerId === stick.id) dragSteer(e);
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') { aim(e.clientX, e.clientY); boosting = true; return; }
+    if (!stick) stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
+  });
+  const endStick = (e) => { if (stick && e.pointerId === stick.id) stick = null; };
+  window.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') boosting = false; else endStick(e); });
+  window.addEventListener('pointercancel', endStick);
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space') { boosting = true; e.preventDefault(); }
     if (e.code === 'Enter' && !running) newRound();
@@ -520,7 +547,14 @@
   kites = [player];
   for (let i = 1; i <= BOTS; i++) kites.push(makeKite(i, false));
   for (let i = 0; i < STREAKS; i++) addStreak();
-  // Test hook used by automated checks; harmless in play.
-  window.__kite = { get state() { return { running, timeLeft, elapsed, alive: kites.filter((k) => k.alive).length, len: player.len, cuts: player.cuts, playerAlive: player.alive }; }, kites: () => kites };
+  // Test hook used by automated checks; harmless in play. `tick` advances the round without drawing,
+  // so a scripted pilot can fly whole rounds faster than real time.
+  window.__kite = {
+    get state() { return { running, timeLeft, elapsed, alive: kites.filter((k) => k.alive).length, len: player.len, cuts: player.cuts, playerAlive: player.alive }; },
+    kites: () => kites,
+    streaks: () => streaks,
+    aim: (dx, dy, boost) => { steer.x = dx; steer.y = dy; boosting = !!boost; },
+    tick: (dt) => { if (running) step(dt); },
+  };
   requestAnimationFrame((t) => { last = t; frame(t); });
 })();
