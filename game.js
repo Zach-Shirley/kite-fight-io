@@ -1,0 +1,526 @@
+// Kite Fight.io — a single-player .io arena against bots. No build step, no dependencies.
+// Each kite trails a string behind it. Fly your kite across a rival's string to cut it:
+// near their kite, they are cut loose; further back, you snip the end off.
+'use strict';
+
+(() => {
+  const KEY = 'kite-fight-io';
+  const canvas = document.getElementById('sky');
+  const ctx = canvas.getContext('2d');
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- Tunables ----------
+  const ARENA = 1700; // radius of the round sky
+  const BOTS = 24;
+  const ROUND_SECONDS = 180;
+  const SPEED = 175;
+  const BOOST_SPEED = 300;
+  const BOOST_COST = 26; // string per second
+  const TURN = 3.4; // radians per second
+  const STEP = 7; // distance between stored string points
+  const START_LEN = 150;
+  const MIN_LEN = 70;
+  const STREAK_GAIN = 16;
+  const STREAKS = 150;
+  const SAFE_SECONDS = 3; // nobody can be cut right after the round starts
+  const KILL_ZONE = 0.3; // crossing the first 30% of a string (from the kite) cuts the kite loose
+
+  const COLORS = ['#ff5a4d', '#ffb02e', '#35c46a', '#9b6bff', '#ff6fb5', '#12b5c9', '#f5e04a', '#ff8a3d', '#5d7bff', '#3fd1a0', '#e0457b', '#8fd14f'];
+  const NAMES = ['Gale', 'Zephyr', 'Squall', 'Breezy', 'Updraft', 'Mistral', 'Sirocco', 'Tailwind', 'Gusty', 'Nimbus', 'Cirrus', 'Drift', 'Whirl', 'Skylark', 'Swift', 'Kestrel', 'Windy', 'Loft', 'Soar', 'Thermal', 'Flutter', 'Ribbon', 'Dart', 'Swoop', 'Halo', 'Vane', 'Pennant', 'Streamer'];
+
+  // ---------- State ----------
+  let W = 0, H = 0, DPR = 1;
+  let kites = [], streaks = [], puffs = [], clouds = [];
+  let player = null;
+  let running = false, timeLeft = ROUND_SECONDS, elapsed = 0;
+  let steer = { x: 1, y: 0 }, boosting = false;
+  let last = 0, boardTimer = 0, toastTimer = 0;
+  let best = Number(localStorage.getItem(KEY + '-best') || 0);
+  let muted = localStorage.getItem(KEY + '-muted') === '1';
+
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const dist2 = (ax, ay, bx, by) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
+
+  // ---------- Sound (synthesised; nothing is loaded) ----------
+  let audio = null;
+  function beep(freq, ms, type = 'sine', gain = 0.05, slide = 0) {
+    if (muted) return;
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      const t = audio.currentTime;
+      const o = audio.createOscillator();
+      const g = audio.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, t);
+      if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + ms / 1000);
+      g.gain.setValueAtTime(gain, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000);
+      o.connect(g).connect(audio.destination);
+      o.start(t);
+      o.stop(t + ms / 1000 + 0.02);
+    } catch (e) { /* no audio on this device */ }
+  }
+
+  // ---------- Setup ----------
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+  }
+
+  function spawnPoint() {
+    const a = rand(0, Math.PI * 2);
+    const r = Math.sqrt(Math.random()) * (ARENA - 200);
+    return { x: Math.cos(a) * r, y: Math.sin(a) * r };
+  }
+
+  function makeKite(i, isPlayer) {
+    const a = (i / (BOTS + 1)) * Math.PI * 2 + rand(-0.1, 0.1);
+    const r = isPlayer ? 0 : rand(500, ARENA - 250);
+    const k = {
+      id: i, isPlayer,
+      name: isPlayer ? 'You' : NAMES[i % NAMES.length],
+      color: isPlayer ? '#ff5a4d' : COLORS[1 + (i % (COLORS.length - 1))],
+      x: Math.cos(a) * r, y: Math.sin(a) * r,
+      px: 0, py: 0,
+      ang: rand(0, Math.PI * 2),
+      len: START_LEN, cuts: 0, alive: true, boost: false,
+      trail: [],
+      // bot brain
+      think: rand(0, 0.4), tx: 0, ty: 0, mood: Math.random(), wob: rand(0, 6),
+    };
+    k.px = k.x; k.py = k.y;
+    k.trail.push({ x: k.x, y: k.y });
+    return k;
+  }
+
+  function addStreak(x, y) {
+    const p = x === undefined ? spawnPoint() : { x, y };
+    streaks.push({ x: p.x, y: p.y, a: rand(-0.5, 0.5), t: rand(0, 6) });
+  }
+
+  function newRound() {
+    kites = [];
+    streaks = [];
+    puffs = [];
+    player = makeKite(0, true);
+    kites.push(player);
+    for (let i = 1; i <= BOTS; i++) kites.push(makeKite(i, false));
+    for (let i = 0; i < STREAKS; i++) addStreak();
+    timeLeft = ROUND_SECONDS;
+    elapsed = 0;
+    running = true;
+    boosting = false;
+    $('start').hidden = true;
+    $('end').hidden = true;
+    last = performance.now();
+    updateBoard();
+  }
+
+  // ---------- Geometry ----------
+  // Do segments a-b and c-d cross?
+  function crosses(ax, ay, bx, by, cx, cy, dx, dy) {
+    const d1 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
+    const d2 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+    if ((d1 > 0) === (d2 > 0)) return false;
+    const d3 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const d4 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+    return (d3 > 0) !== (d4 > 0);
+  }
+
+  function trimTrail(k) {
+    const max = Math.max(2, Math.ceil(k.len / STEP));
+    if (k.trail.length > max) k.trail.length = max;
+  }
+
+  // ---------- Bots ----------
+  function think(k) {
+    k.think = rand(0.18, 0.4);
+    const edge = Math.hypot(k.x, k.y);
+    if (edge > ARENA - 260) { k.tx = k.x * 0.3; k.ty = k.y * 0.3; k.boost = false; return; }
+
+    // Danger: a rival's kite close to the part of my string that would cut me loose.
+    let flee = null;
+    const danger = Math.min(k.trail.length - 1, Math.ceil((k.len * KILL_ZONE) / STEP));
+    for (const o of kites) {
+      if (o === k || !o.alive) continue;
+      if (dist2(o.x, o.y, k.x, k.y) > 260 * 260) continue;
+      const mid = k.trail[Math.min(danger, k.trail.length - 1) >> 1];
+      if (mid && dist2(o.x, o.y, mid.x, mid.y) < 150 * 150) { flee = o; break; }
+    }
+    if (flee && k.mood < 0.85) {
+      // Turn hard so the vulnerable part of the string swings away, and run.
+      k.tx = k.x + (k.x - flee.x) * 3 + Math.cos(k.ang) * 200;
+      k.ty = k.y + (k.y - flee.y) * 3 + Math.sin(k.ang) * 200;
+      k.boost = k.len > 140;
+      return;
+    }
+
+    // Attack: aim just behind a nearby rival's kite, where a crossing cuts them loose.
+    if (elapsed > SAFE_SECONDS && k.mood > 0.3) {
+      let prey = null, pd = 430 * 430;
+      for (const o of kites) {
+        if (o === k || !o.alive || o.trail.length < 6) continue;
+        const d = dist2(o.x, o.y, k.x, k.y);
+        if (d < pd) { pd = d; prey = o; }
+      }
+      if (prey && Math.random() < 0.5 + k.mood * 0.4) {
+        const p = prey.trail[Math.min(prey.trail.length - 1, 4 + Math.floor(Math.random() * 5))];
+        k.tx = p.x + (p.x - k.x) * 0.6;
+        k.ty = p.y + (p.y - k.y) * 0.6;
+        k.boost = pd < 220 * 220 && k.len > 130 && Math.random() < 0.5;
+        return;
+      }
+    }
+
+    // Otherwise drift toward the nearest wind streak.
+    let bestS = null, bd = 520 * 520;
+    for (const s of streaks) {
+      const d = dist2(s.x, s.y, k.x, k.y);
+      if (d < bd) { bd = d; bestS = s; }
+    }
+    k.boost = false;
+    if (bestS) { k.tx = bestS.x; k.ty = bestS.y; }
+    else { const p = spawnPoint(); k.tx = p.x; k.ty = p.y; }
+  }
+
+  // ---------- Simulation ----------
+  function cutLoose(victim, by) {
+    victim.alive = false;
+    for (let i = 0; i < victim.trail.length; i += 4) addStreak(victim.trail[i].x + rand(-10, 10), victim.trail[i].y + rand(-10, 10));
+    for (let i = 0; i < 14; i++) puffs.push({ x: victim.x, y: victim.y, vx: rand(-120, 120), vy: rand(-160, 40), t: 0, c: victim.color });
+    by.len += 30 + victim.len * 0.15;
+    by.cuts++;
+    if (by.isPlayer) { toast('Cut loose: ' + victim.name); beep(660, 160, 'triangle', 0.07, 990); }
+    else if (victim.isPlayer) beep(240, 500, 'sawtooth', 0.07, 60);
+  }
+
+  function snip(victim, at, by) {
+    for (let i = at; i < victim.trail.length; i += 5) addStreak(victim.trail[i].x, victim.trail[i].y);
+    const lost = victim.len - at * STEP;
+    victim.trail.length = Math.max(2, at);
+    victim.len = Math.max(MIN_LEN * 0.6, at * STEP);
+    by.len += 8 + lost * 0.1;
+    if (by.isPlayer) { toast('Snipped ' + victim.name); beep(520, 90, 'triangle', 0.05, 700); }
+    else if (victim.isPlayer) { toast(by.name + ' snipped your string'); beep(300, 140, 'square', 0.04, 200); }
+  }
+
+  function step(dt) {
+    elapsed += dt;
+    timeLeft -= dt;
+
+    for (const k of kites) {
+      if (!k.alive) continue;
+      let want;
+      if (k.isPlayer) {
+        want = Math.atan2(steer.y, steer.x);
+        k.boost = boosting && k.len > MIN_LEN;
+      } else {
+        k.think -= dt;
+        if (k.think <= 0) think(k);
+        k.wob += dt * 2;
+        want = Math.atan2(k.ty - k.y, k.tx - k.x) + Math.sin(k.wob) * 0.12;
+        if (k.len <= MIN_LEN + 10) k.boost = false;
+      }
+      let d = want - k.ang;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      const maxTurn = TURN * dt;
+      k.ang += Math.max(-maxTurn, Math.min(maxTurn, d));
+
+      const v = k.boost ? BOOST_SPEED : SPEED;
+      if (k.boost) k.len = Math.max(MIN_LEN, k.len - BOOST_COST * dt);
+      k.px = k.x; k.py = k.y;
+      k.x += Math.cos(k.ang) * v * dt;
+      k.y += Math.sin(k.ang) * v * dt;
+      // The sky is round: the rim holds kites in.
+      const r = Math.hypot(k.x, k.y);
+      if (r > ARENA) { k.x *= ARENA / r; k.y *= ARENA / r; }
+
+      const head = k.trail[0];
+      if (dist2(k.x, k.y, head.x, head.y) >= STEP * STEP) {
+        k.trail.unshift({ x: k.x, y: k.y });
+        trimTrail(k);
+      }
+
+      // Wind streaks.
+      for (let i = streaks.length - 1; i >= 0; i--) {
+        const s = streaks[i];
+        if (dist2(s.x, s.y, k.x, k.y) < 26 * 26) {
+          streaks.splice(i, 1);
+          k.len += STREAK_GAIN;
+          if (k.isPlayer) beep(880 + Math.random() * 200, 60, 'sine', 0.035);
+        }
+      }
+    }
+    while (streaks.length < STREAKS) addStreak();
+
+    // Cuts: a kite that crosses another kite's string this frame cuts it there.
+    if (elapsed > SAFE_SECONDS) {
+      for (const a of kites) {
+        if (!a.alive) continue;
+        for (const b of kites) {
+          if (b === a || !b.alive || b.trail.length < 3) continue;
+          // Quick reject: is A anywhere near B's string?
+          const reach = b.len + 40;
+          if (dist2(a.x, a.y, b.x, b.y) > reach * reach) continue;
+          const t = b.trail;
+          for (let i = 1; i < t.length - 1; i++) {
+            if (crosses(a.px, a.py, a.x, a.y, t[i].x, t[i].y, t[i + 1].x, t[i + 1].y)) {
+              if (i * STEP < Math.max(45, b.len * KILL_ZONE)) cutLoose(b, a);
+              else snip(b, i, a);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    for (let i = puffs.length - 1; i >= 0; i--) {
+      const p = puffs[i];
+      p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 220 * dt;
+      if (p.t > 1.2) puffs.splice(i, 1);
+    }
+
+    const alive = kites.filter((k) => k.alive);
+    if (!player.alive) return finish(false, 'Your string was cut near the kite.');
+    if (alive.length === 1) return finish(true, 'You are the last kite flying.');
+    if (timeLeft <= 0) {
+      const top = alive.slice().sort((x, y) => y.len - x.len)[0];
+      return finish(top === player, top === player ? 'Time is up and your string is the longest.' : 'Time is up. ' + top.name + ' had the longest string.');
+    }
+  }
+
+  function finish(won, text) {
+    running = false;
+    const rank = kites.filter((k) => k.alive && k.len > player.len).length + 1;
+    const score = Math.round(player.len);
+    const newBest = score > best;
+    if (newBest) { best = score; localStorage.setItem(KEY + '-best', String(best)); }
+    $('endTitle').textContent = won ? 'You win!' : player.alive ? 'Round over' : 'Cut loose';
+    $('endText').textContent = `${text} String ${score}, ${player.cuts} cut${player.cuts === 1 ? '' : 's'}${player.alive ? `, rank ${rank} of ${kites.filter((k) => k.alive).length} still flying` : ''}.`;
+    $('endBest').textContent = (newBest ? 'New best string: ' : 'Best string: ') + best;
+    if (won) [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 220, 'triangle', 0.06), i * 130));
+    setTimeout(() => { $('end').hidden = false; }, won ? 500 : 900);
+  }
+
+  // ---------- HUD ----------
+  function toast(text) {
+    const el = $('toast');
+    el.textContent = text;
+    el.classList.add('show');
+    toastTimer = 1.6;
+  }
+
+  function updateBoard() {
+    const alive = kites.filter((k) => k.alive).sort((a, b) => b.len - a.len);
+    const top = alive.slice(0, 6);
+    if (player.alive && !top.includes(player)) top[5] = player;
+    $('rows').innerHTML = top.map((k) => `<li class="${k.isPlayer ? 'me' : ''}"><span>${alive.indexOf(k) + 1}. ${k.name}</span><span>${Math.round(k.len)}</span></li>`).join('');
+    $('len').textContent = Math.round(player.len);
+    $('cuts').textContent = player.cuts;
+    const t = Math.max(0, Math.ceil(timeLeft));
+    $('time').textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+    $('left').textContent = alive.length + ' kites';
+  }
+
+  // ---------- Drawing ----------
+  function drawKite(k, s) {
+    ctx.save();
+    ctx.translate(k.x, k.y);
+    ctx.rotate(k.ang + Math.PI / 2);
+    ctx.scale(s, s);
+    ctx.beginPath();
+    ctx.moveTo(0, -20); ctx.lineTo(13, -3); ctx.lineTo(0, 22); ctx.lineTo(-13, -3); ctx.closePath();
+    ctx.fillStyle = k.color;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, -20); ctx.lineTo(13, -3); ctx.lineTo(0, -3); ctx.closePath();
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -20); ctx.lineTo(0, 22); ctx.moveTo(-13, -3); ctx.lineTo(13, -3);
+    ctx.stroke();
+    if (k.isPlayer) {
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -20); ctx.lineTo(13, -3); ctx.lineTo(0, 22); ctx.lineTo(-13, -3); ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function draw(now) {
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#2a74d0'); g.addColorStop(0.6, '#6db4ee'); g.addColorStop(1, '#cfe9fb');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    const cam = player || { x: 0, y: 0 };
+    const zoom = Math.max(0.55, Math.min(1, Math.min(W, H) / 720));
+
+    // Clouds drift behind everything, slower than the kites (parallax).
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    for (const c of clouds) {
+      const x = ((c.x - cam.x * 0.3 + now * 0.004 * c.v) % 2400 + 2400) % 2400 - 400;
+      const y = ((c.y - cam.y * 0.3) % 1800 + 1800) % 1800 - 300;
+      for (const [dx, dy, r] of c.b) { ctx.beginPath(); ctx.arc(x + dx, y + dy, r, 0, 7); ctx.fill(); }
+    }
+
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-cam.x, -cam.y);
+
+    // The rim of the sky.
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 6;
+    ctx.setLineDash([26, 18]);
+    ctx.beginPath(); ctx.arc(0, 0, ARENA + 16, 0, 7); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Wind streaks.
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 3.5;
+    const halfW = W / 2 / zoom + 60, halfH = H / 2 / zoom + 60;
+    for (const s of streaks) {
+      if (Math.abs(s.x - cam.x) > halfW || Math.abs(s.y - cam.y) > halfH) continue;
+      const w = Math.sin(now / 300 + s.t) * 4;
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.beginPath();
+      ctx.moveTo(s.x - 11, s.y + w);
+      ctx.quadraticCurveTo(s.x, s.y - 7 - w, s.x + 11, s.y + w * 0.5);
+      ctx.stroke();
+    }
+
+    // Strings, then kites on top.
+    for (const k of kites) {
+      if (!k.alive || k.trail.length < 2) continue;
+      const t = k.trail;
+      const zone = Math.max(45, k.len * KILL_ZONE) / STEP;
+      ctx.lineWidth = k.isPlayer ? 3.2 : 2.4;
+      ctx.strokeStyle = k.color;
+      ctx.globalAlpha = 0.95;
+      ctx.beginPath();
+      ctx.moveTo(k.x, k.y);
+      for (let i = 0; i < t.length; i++) ctx.lineTo(t[i].x, t[i].y);
+      ctx.stroke();
+      // The part near the kite that cuts it loose is drawn brighter, so you know where to aim.
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#fff';
+      ctx.globalAlpha = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(k.x, k.y);
+      for (let i = 0; i < Math.min(t.length, zone); i++) ctx.lineTo(t[i].x, t[i].y);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      // A bow at the end of the string.
+      const e = t[t.length - 1];
+      ctx.fillStyle = k.color;
+      ctx.beginPath(); ctx.arc(e.x, e.y, 4.5, 0, 7); ctx.fill();
+    }
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    for (const k of kites) {
+      if (!k.alive) continue;
+      drawKite(k, k.isPlayer ? 1.15 : 1);
+      ctx.fillStyle = 'rgba(10,40,80,0.85)';
+      ctx.fillText(k.name, k.x, k.y - 30);
+    }
+    for (const p of puffs) {
+      ctx.globalAlpha = Math.max(0, 1 - p.t / 1.2);
+      ctx.fillStyle = p.c;
+      ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
+    }
+    ctx.globalAlpha = 1;
+
+    // Shield ring while nobody can be cut.
+    if (running && elapsed < SAFE_SECONDS && player.alive) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(player.x, player.y, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - elapsed / SAFE_SECONDS)); ctx.stroke();
+    }
+
+    // Minimap.
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const mr = Math.min(52, W * 0.11), mx = W - mr - 12, my = H - mr - 14 - (matchMedia('(hover: none)').matches ? 104 : 0);
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath(); ctx.arc(mx, my, mr, 0, 7); ctx.fill();
+    for (const k of kites) {
+      if (!k.alive) continue;
+      ctx.fillStyle = k.isPlayer ? '#ff2a1a' : 'rgba(18,48,79,0.75)';
+      ctx.beginPath(); ctx.arc(mx + (k.x / ARENA) * mr, my + (k.y / ARENA) * mr, k.isPlayer ? 3.5 : 2, 0, 7); ctx.fill();
+    }
+  }
+
+  // ---------- Loop ----------
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (running) {
+      step(dt);
+      boardTimer -= dt;
+      if (boardTimer <= 0) { boardTimer = 0.25; updateBoard(); }
+    }
+    if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').classList.remove('show'); }
+    draw(now);
+  }
+
+  // ---------- Input ----------
+  function aim(clientX, clientY) {
+    const dx = clientX - W / 2, dy = clientY - H / 2;
+    if (dx * dx + dy * dy > 64) { steer.x = dx; steer.y = dy; }
+  }
+  canvas.addEventListener('pointermove', (e) => aim(e.clientX, e.clientY));
+  canvas.addEventListener('pointerdown', (e) => { aim(e.clientX, e.clientY); if (e.pointerType === 'mouse') boosting = true; });
+  window.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') boosting = false; });
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { boosting = true; e.preventDefault(); }
+    if (e.code === 'Enter' && !running) newRound();
+  });
+  window.addEventListener('keyup', (e) => { if (e.code === 'Space') boosting = false; });
+  window.addEventListener('blur', () => { boosting = false; });
+  const boostBtn = $('boost');
+  const setBoost = (on) => (e) => { e.preventDefault(); boosting = on; boostBtn.classList.toggle('on', on); };
+  boostBtn.addEventListener('pointerdown', setBoost(true));
+  boostBtn.addEventListener('pointerup', setBoost(false));
+  boostBtn.addEventListener('pointercancel', setBoost(false));
+  boostBtn.addEventListener('pointerleave', setBoost(false));
+  window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  const muteBtn = $('mute');
+  const showMute = () => { muteBtn.textContent = muted ? '🔇' : '🔊'; };
+  muteBtn.addEventListener('click', () => {
+    muted = !muted;
+    localStorage.setItem(KEY + '-muted', muted ? '1' : '0');
+    showMute();
+    beep(600, 80);
+  });
+  showMute();
+
+  $('play').addEventListener('click', newRound);
+  $('again').addEventListener('click', newRound);
+  $('best').textContent = best ? 'Best string: ' + best : '';
+
+  // ---------- Boot ----------
+  window.addEventListener('resize', resize);
+  resize();
+  for (let i = 0; i < 14; i++) {
+    clouds.push({ x: rand(0, 2400), y: rand(0, 1800), v: rand(0.5, 1.5), b: Array.from({ length: 4 }, (_, j) => [j * 34 + rand(-8, 8), rand(-10, 10), rand(26, 44)]) });
+  }
+  // A quiet demo sky behind the start screen.
+  player = makeKite(0, true);
+  kites = [player];
+  for (let i = 1; i <= BOTS; i++) kites.push(makeKite(i, false));
+  for (let i = 0; i < STREAKS; i++) addStreak();
+  // Test hook used by automated checks; harmless in play.
+  window.__kite = { get state() { return { running, timeLeft, elapsed, alive: kites.filter((k) => k.alive).length, len: player.len, cuts: player.cuts, playerAlive: player.alive }; }, kites: () => kites };
+  requestAnimationFrame((t) => { last = t; frame(t); });
+})();
