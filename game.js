@@ -511,11 +511,11 @@
   window.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') boosting = false; else endStick(e); });
   window.addEventListener('pointercancel', endStick);
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Space') { boosting = true; e.preventDefault(); }
+    if (e.code === 'Space') { boosting = boostKey = true; e.preventDefault(); }
     if (e.code === 'Enter' && !running) newRound();
     if ((e.code === 'Escape' || e.code === 'KeyP') && running && !e.repeat) { if (paused) resume(); else pause(); }
   });
-  window.addEventListener('keyup', (e) => { if (e.code === 'Space') boosting = false; });
+  window.addEventListener('keyup', (e) => { if (e.code === 'Space') boosting = boostKey = false; });
   // On a computer, a round pauses when the window loses focus or the cursor leaves it (say, onto
   // another monitor), and when full screen ends. A click on Resume carries on.
   function pause() { if (!running || paused) return; paused = true; boosting = false; stick = null; $('pause').hidden = false; }
@@ -523,7 +523,14 @@
   const hasMouse = matchMedia('(any-pointer: fine)').matches;
   const pauseAway = () => { if (hasMouse) pause(); };
   window.addEventListener('blur', () => { boosting = false; pauseAway(); });
-  document.documentElement.addEventListener('mouseleave', pauseAway);
+  // the cursor leaving pauses only after a full second outside (brushing the window edge or tab bar doesn't), and never while steering by keyboard
+  let awayT = 0, boostKey = false;
+  const stopAway = () => { window.clearTimeout(awayT); awayT = 0; };
+  const keySteer = () => false;
+  document.documentElement.addEventListener('mouseleave', () => { stopAway(); if (hasMouse && !keySteer()) awayT = window.setTimeout(() => { awayT = 0; if (!keySteer()) pauseAway(); }, 1000); });
+  document.documentElement.addEventListener('mouseenter', (e) => { stopAway(); if (e.buttons === 0) boosting = boostKey; });
+  window.addEventListener('mousemove', (e) => { if (awayT && e.clientX >= 0 && e.clientY >= 0 && e.clientX < innerWidth && e.clientY < innerHeight) stopAway(); });
+  window.addEventListener('blur', stopAway);
   $('resume').addEventListener('click', resume);
   const fsBtns = [...document.querySelectorAll('.fs-btn')];
   const paintFs = () => { for (const b of fsBtns) { b.hidden = !document.fullscreenEnabled; b.textContent = document.fullscreenElement ? '⛶ Leave full screen' : '⛶ Full screen'; } };
