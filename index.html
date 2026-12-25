@@ -39,6 +39,8 @@
   .card small { display: block; margin-top: 10px; opacity: 0.65; font-weight: 600; }
   .go { width: 100%; padding: 16px; border: 0; border-radius: 16px; background: linear-gradient(180deg, #ff7a6e, #ee3d30); color: #fff; font-size: 19px; font-weight: 800; letter-spacing: 0.02em; box-shadow: 0 8px 20px rgba(238, 61, 48, 0.4); cursor: pointer; }
   .go:active { transform: translateY(1px); }
+  .alt { width: 100%; margin-top: 10px; padding: 12px; border: 2px solid #d6e4f3; border-radius: 16px; background: #fff; color: var(--ink); font-size: 16px; font-weight: 700; cursor: pointer; }
+  .alt[hidden] { display: none; }
   .logo { width: 84px; height: 84px; }
   @media (max-width: 520px) { #board { font-size: 11px; min-width: 112px; padding: 6px 9px; } #stats b, #clock b { font-size: 17px; } }
 </style>
@@ -64,6 +66,7 @@
       <li><b>Boost</b> (hold the mouse button, Space, or BOOST) burns string for speed.</li>
     </ul>
     <button class="go" id="play">Fly</button>
+    <button class="alt fs-btn" hidden>⛶ Full screen</button>
     <small id="best"></small>
   </div>
 </div>
@@ -73,6 +76,13 @@
     <p id="endText"></p>
     <button class="go" id="again">Fly again</button>
     <small id="endBest"></small>
+  </div>
+</div>
+<div id="pause" class="overlay" hidden>
+  <div class="card">
+    <h1>Paused</h1>
+    <button class="go" id="resume">Resume</button>
+    <button class="alt fs-btn" hidden>⛶ Full screen</button>
   </div>
 </div>
 <script src="game.js"></script>

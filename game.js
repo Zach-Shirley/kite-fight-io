@@ -32,7 +32,7 @@
   let W = 0, H = 0, DPR = 1;
   let kites = [], streaks = [], puffs = [], clouds = [];
   let player = null;
-  let running = false, timeLeft = ROUND_SECONDS, elapsed = 0;
+  let running = false, paused = false, timeLeft = ROUND_SECONDS, elapsed = 0;
   let steer = { x: 1, y: 0 }, boosting = false;
   let last = 0, boardTimer = 0, toastTimer = 0;
   let best = Number(localStorage.getItem(KEY + '-best') || 0);
@@ -113,6 +113,8 @@
     timeLeft = ROUND_SECONDS;
     elapsed = 0;
     running = true;
+    paused = false;
+    $('pause').hidden = true;
     boosting = false;
     $('start').hidden = true;
     $('end').hidden = true;
@@ -472,7 +474,7 @@
     requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    if (running) {
+    if (running && !paused) {
       step(dt);
       boardTimer -= dt;
       if (boardTimer <= 0) { boardTimer = 0.25; updateBoard(); }
@@ -511,9 +513,23 @@
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space') { boosting = true; e.preventDefault(); }
     if (e.code === 'Enter' && !running) newRound();
+    if ((e.code === 'Escape' || e.code === 'KeyP') && running && !e.repeat) { if (paused) resume(); else pause(); }
   });
   window.addEventListener('keyup', (e) => { if (e.code === 'Space') boosting = false; });
-  window.addEventListener('blur', () => { boosting = false; });
+  // On a computer, a round pauses when the window loses focus or the cursor leaves it (say, onto
+  // another monitor), and when full screen ends. A click on Resume carries on.
+  function pause() { if (!running || paused) return; paused = true; boosting = false; stick = null; $('pause').hidden = false; }
+  function resume() { if (!paused) return; paused = false; $('pause').hidden = true; $('resume').blur(); }
+  const hasMouse = matchMedia('(any-pointer: fine)').matches;
+  const pauseAway = () => { if (hasMouse) pause(); };
+  window.addEventListener('blur', () => { boosting = false; pauseAway(); });
+  document.documentElement.addEventListener('mouseleave', pauseAway);
+  $('resume').addEventListener('click', resume);
+  const fsBtns = [...document.querySelectorAll('.fs-btn')];
+  const paintFs = () => { for (const b of fsBtns) { b.hidden = !document.fullscreenEnabled; b.textContent = document.fullscreenElement ? '⛶ Leave full screen' : '⛶ Full screen'; } };
+  for (const b of fsBtns) b.addEventListener('click', () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}); b.blur(); });
+  document.addEventListener('fullscreenchange', () => { paintFs(); if (!document.fullscreenElement) pause(); });
+  paintFs();
   const boostBtn = $('boost');
   const setBoost = (on) => (e) => { e.preventDefault(); boosting = on; boostBtn.classList.toggle('on', on); };
   boostBtn.addEventListener('pointerdown', setBoost(true));
@@ -550,7 +566,7 @@
   // Test hook used by automated checks; harmless in play. `tick` advances the round without drawing,
   // so a scripted pilot can fly whole rounds faster than real time.
   window.__kite = {
-    get state() { return { running, timeLeft, elapsed, alive: kites.filter((k) => k.alive).length, len: player.len, cuts: player.cuts, playerAlive: player.alive }; },
+    get state() { return { running, paused, timeLeft, elapsed, alive: kites.filter((k) => k.alive).length, len: player.len, cuts: player.cuts, playerAlive: player.alive }; },
     kites: () => kites,
     streaks: () => streaks,
     aim: (dx, dy, boost) => { steer.x = dx; steer.y = dy; boosting = !!boost; },
