@@ -34,9 +34,12 @@
   let player = null;
   let running = false, paused = false, timeLeft = ROUND_SECONDS, elapsed = 0;
   let steer = { x: 1, y: 0 }, boosting = false;
-  let last = 0, boardTimer = 0, toastTimer = 0;
-  let best = Number(localStorage.getItem(KEY + '-best') || 0);
-  let muted = localStorage.getItem(KEY + '-muted') === '1';
+  let last = 0, boardTimer = 0, toastTimer = 0, endTimer = 0;
+  // Storage can be blocked (private windows, strict settings); the game then plays on without saving.
+  const load = (k) => { try { return localStorage.getItem(KEY + k); } catch { return null; } };
+  const save = (k, v) => { try { localStorage.setItem(KEY + k, v); } catch { /* storage blocked */ } };
+  let best = Number(load('-best') || 0);
+  let muted = load('-muted') === '1';
 
   const rand = (a, b) => a + Math.random() * (b - a);
   const dist2 = (ax, ay, bx, by) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
@@ -117,6 +120,7 @@
     $('pause').hidden = true;
     boosting = false;
     $('start').hidden = true;
+    clearTimeout(endTimer); // a quick Enter must not get the last round's end card
     $('end').hidden = true;
     last = performance.now();
     updateBoard();
@@ -301,12 +305,12 @@
     const rank = kites.filter((k) => k.alive && k.len > player.len).length + 1;
     const score = Math.round(player.len);
     const newBest = score > best;
-    if (newBest) { best = score; localStorage.setItem(KEY + '-best', String(best)); }
+    if (newBest) { best = score; save('-best', String(best)); }
     $('endTitle').textContent = won ? 'You win!' : player.alive ? 'Round over' : 'Cut loose';
     $('endText').textContent = `${text} String ${score}, ${player.cuts} cut${player.cuts === 1 ? '' : 's'}${player.alive && kites.filter((k) => k.alive).length > 1 ? `, rank ${rank} of ${kites.filter((k) => k.alive).length} still flying` : ''}.`;
     $('endBest').textContent = (newBest ? 'New best string: ' : 'Best string: ') + best;
     if (won) [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 220, 'triangle', 0.06), i * 130));
-    setTimeout(() => { $('end').hidden = false; }, won ? 500 : 900);
+    endTimer = setTimeout(() => { $('end').hidden = false; }, won ? 500 : 900);
   }
 
   // ---------- HUD ----------
@@ -549,7 +553,7 @@
   const showMute = () => { muteBtn.textContent = muted ? '🔇' : '🔊'; };
   muteBtn.addEventListener('click', () => {
     muted = !muted;
-    localStorage.setItem(KEY + '-muted', muted ? '1' : '0');
+    save('-muted', muted ? '1' : '0');
     showMute();
     beep(600, 80);
   });
