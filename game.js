@@ -145,7 +145,7 @@
     kites = [];
     loose = [];
     strayT = 5;
-    caught = false;
+    caught = boosted = false;
     streaks = [];
     puffs = [];
     player = makeKite(0, true);
@@ -288,6 +288,7 @@
       if (k.isPlayer) {
         want = Math.atan2(steer.y, steer.x);
         k.boost = boosting && k.len > MIN_LEN;
+        if (k.boost && elapsed > 5) boosted = true;
       } else {
         k.think -= dt;
         if (k.think <= 0) think(k);
@@ -395,6 +396,7 @@
 
   // ---------- HUD ----------
   let caught = false; // has the player caught a kite this round?
+  let boosted = false; // and used the boost?
   function paintBows() {
     $('bows').innerHTML = RIBBONS.map((r, i) => `<div class="${player.bows[i] ? 'on' : ''}" style="--c:${r.c}"><i>${r.icon}</i><span>${r.name}</span><b>${[0, 1, 2].map((n) => `<u${n < player.bows[i] ? ' class="f"' : ''}></u>`).join('')}</b></div>`).join('');
   }
@@ -407,6 +409,7 @@
       if (elapsed < 5) tip = touch ? 'Drag anywhere to steer. Fly through the white wind to grow your string.' : 'Point with the mouse to steer. Fly through the white wind to grow your string.';
       else if (!caught && elapsed < 24) tip = 'Catch a loose kite: its ribbon gives a power and saves you from one cut.';
       else if (player.cuts < 1 && elapsed < 45) tip = 'Fly across the thick white part of a rival string to cut that kite loose. Guard your own!';
+      else if (!boosted && elapsed < 60) tip = touch ? 'Hold BOOST to fly faster. It burns string.' : 'Hold the mouse button or Space to fly faster. It burns string.';
     }
     $('tip').textContent = tip;
     $('tip').hidden = !tip;
