@@ -10,8 +10,14 @@ An original .io-style arena game. You fly a kite in a round sky against 24 bot k
 
 - **Steer** with the mouse: the kite flies toward the pointer. On a touch screen, drag anywhere like a joystick.
 - **Cut:** fly your kite across a rival's string.
-  - Cross the bright part near their kite (the first 22% of the string) and they are cut loose and out of the round.
+  - Cross the thick white part near their kite (the first 22% of the string) and they are cut loose and out of the round.
   - Cross it further back and you snip the end off. The cut length scatters as wind streaks.
+- **Catch:** a kite that is cut loose drifts for 14 seconds. The first kite to touch it ties its ribbon on, up to three of each kind. A few stray kites drift in as well, and an arrow points to the nearest. The icon by a rival's name shows which ribbon it carries, so you can choose whom to hunt.
+  - Every ribbon also saves you once: a cut that would have ended your flight knocks your newest ribbon off instead, and anyone can catch it. The same goes for rivals.
+  - ⚡ Swift: 7% faster each.
+  - 🛡️ Strong: the deadly stretch of your string is 22% shorter each.
+  - 🧲 Magnet: wind streaks reach you from further off.
+  - 🌀 Nimble: turns 22% tighter each.
 - **Grow:** fly through white wind streaks to lengthen your string. The leaderboard ranks kites by string length.
 - **Boost:** hold the mouse button, Space, or the BOOST button. It burns string for speed.
 - **Winning:** a round lasts 3 minutes. You win if your string is the longest when time runs out, or at once if you are the last kite flying. If your own string is cut near your kite, the round ends.
@@ -27,7 +33,7 @@ python -m http.server 8080
 
 ## Verification
 
-All testing was muted. There are no automated tests; checks were run in a browser with a scripted pilot that drives the real game through a test hook (`window.__kite`), which can advance a round faster than real time.
+All testing was muted. `node tests/ribbons.mjs` runs the real game without a browser and checks the loose kites and ribbons. The other checks below were run in a browser with a scripted pilot that drives the real game through a test hook (`window.__kite`), which can advance a round faster than real time.
 
 **v1.1 (2026-12-18):**
 - **Full rounds:** 120 rounds were flown to their end by two scripted pilots (one that hunts strings, one that dodges and collects). All four endings were reached and showed the right screen:

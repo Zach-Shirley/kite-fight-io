@@ -25,12 +25,26 @@
   const SAFE_SECONDS = 3; // nobody can be cut right after the round starts
   const KILL_ZONE = 0.22; // crossing the first 30% of a string (from the kite) cuts the kite loose
 
+  // Ribbons: every kite wears one. Cut a kite loose and it drifts down; whoever catches it ties its ribbon on.
+  const RIBBONS = [
+    { icon: '⚡', name: 'Swift', tell: 'you fly faster', c: '#ffd21f' },
+    { icon: '🛡️', name: 'Strong', tell: 'less of your string is deadly', c: '#4f8dff' },
+    { icon: '🧲', name: 'Magnet', tell: 'wind comes to you from further off', c: '#ff5fa2' },
+    { icon: '🌀', name: 'Nimble', tell: 'you turn tighter', c: '#2fd08a' },
+  ];
+  const MAX_RIBBON = 3; // of each kind
+  const LOOSE_SECONDS = 14; // how long a cut kite drifts before it is gone
+  const zoneOf = (k) => Math.max(45, k.len * KILL_ZONE) * (1 - 0.22 * k.bows[1]); // the deadly stretch of a string
+  const speedOf = (k) => 1 + 0.07 * k.bows[0];
+  const reachOf = (k) => 26 + 20 * k.bows[2];
+  const turnOf = (k) => TURN * (1 + 0.22 * k.bows[3]);
+
   const COLORS = ['#ff5a4d', '#ffb02e', '#35c46a', '#9b6bff', '#ff6fb5', '#12b5c9', '#f5e04a', '#ff8a3d', '#5d7bff', '#3fd1a0', '#e0457b', '#8fd14f'];
   const NAMES = ['Gale', 'Zephyr', 'Squall', 'Breezy', 'Updraft', 'Mistral', 'Sirocco', 'Tailwind', 'Gusty', 'Nimbus', 'Cirrus', 'Drift', 'Whirl', 'Skylark', 'Swift', 'Kestrel', 'Windy', 'Loft', 'Soar', 'Thermal', 'Flutter', 'Ribbon', 'Dart', 'Swoop', 'Halo', 'Vane', 'Pennant', 'Streamer'];
 
   // ---------- State ----------
   let W = 0, H = 0, DPR = 1;
-  let kites = [], streaks = [], puffs = [], clouds = [];
+  let kites = [], loose = [], strayT = 0, streaks = [], puffs = [], clouds = [];
   let player = null;
   let running = false, paused = false, timeLeft = ROUND_SECONDS, elapsed = 0;
   let steer = { x: 1, y: 0 }, boosting = false;
@@ -92,6 +106,7 @@
       ang: rand(0, Math.PI * 2),
       len: START_LEN, cuts: 0, alive: true, boost: false,
       trail: [],
+      kind: i % RIBBONS.length, bows: [0, 0, 0, 0], tied: [], spared: 0,
       // bot brain
       think: rand(0, 0.4), tx: 0, ty: 0, mood: Math.random(), wob: rand(0, 6),
     };
@@ -105,14 +120,42 @@
     streaks.push({ x: p.x, y: p.y, a: rand(-0.5, 0.5), t: rand(0, 6) });
   }
 
+  // A kite on the loose: it drifts on the wind until somebody catches it.
+  function setLoose(x, y, kind, color, life = LOOSE_SECONDS) {
+    const a = rand(0, 6.28);
+    loose.push({ x, y, vx: Math.cos(a) * 26, vy: Math.sin(a) * 26, kind, color, t: life, life, sway: rand(0, 6) });
+  }
+  function strayKite(x, y) {
+    const p = x === undefined ? spawnPoint() : { x, y };
+    setLoose(p.x, p.y, Math.floor(Math.random() * RIBBONS.length), COLORS[Math.floor(Math.random() * COLORS.length)], 30);
+  }
+  function tie(k, d) {
+    const r = RIBBONS[d.kind], full = k.bows[d.kind] >= MAX_RIBBON;
+    if (full) k.len += 60; // no room for more of this one: string instead
+    else { k.bows[d.kind]++; k.tied.push(d.kind); }
+    if (k.isPlayer) {
+      toast(full ? `${r.icon} ${r.name} is full: +60 string` : `${r.icon} ${r.name}: ${r.tell}`, 2.6);
+      [660, 880, 1175].forEach((f, i) => setTimeout(() => beep(f, 130, 'triangle', 0.06), i * 70));
+      caught = true;
+      paintBows();
+    }
+  }
+
   function newRound() {
     kites = [];
+    loose = [];
+    strayT = 5;
+    caught = false;
     streaks = [];
     puffs = [];
     player = makeKite(0, true);
     kites.push(player);
     for (let i = 1; i <= BOTS; i++) kites.push(makeKite(i, false));
     for (let i = 0; i < STREAKS; i++) addStreak();
+    strayKite(Math.cos(player.ang) * 330, Math.sin(player.ang) * 330); // one to catch right away
+    strayKite();
+    strayKite();
+    paintBows();
     timeLeft = ROUND_SECONDS;
     elapsed = 0;
     running = true;
@@ -150,7 +193,7 @@
 
     // Danger: a rival's kite close to the part of my string that would cut me loose.
     let flee = null;
-    const danger = Math.min(k.trail.length - 1, Math.ceil((k.len * KILL_ZONE) / STEP));
+    const danger = Math.min(k.trail.length - 1, Math.ceil(zoneOf(k) / STEP));
     for (const o of kites) {
       if (o === k || !o.alive) continue;
       if (dist2(o.x, o.y, k.x, k.y) > 260 * 260) continue;
@@ -163,6 +206,13 @@
       k.ty = k.y + (k.y - flee.y) * 3 + Math.sin(k.ang) * 200;
       k.boost = k.len > 140;
       return;
+    }
+
+    // A kite on the loose nearby is worth a detour.
+    if (k.mood > 0.25) {
+      let prize = null, ld = 430 * 430;
+      for (const d of loose) { const q = dist2(d.x, d.y, k.x, k.y); if (q < ld && d.t > 1.5) { ld = q; prize = d; } }
+      if (prize) { k.tx = prize.x; k.ty = prize.y; k.boost = false; return; }
     }
 
     // Attack: aim just behind a nearby rival's kite, where a crossing cuts them loose.
@@ -196,12 +246,25 @@
   // ---------- Simulation ----------
   function cutLoose(victim, by) {
     victim.alive = false;
+    setLoose(victim.x, victim.y, victim.kind, victim.color);
     for (let i = 0; i < victim.trail.length; i += 4) addStreak(victim.trail[i].x + rand(-10, 10), victim.trail[i].y + rand(-10, 10));
     for (let i = 0; i < 14; i++) puffs.push({ x: victim.x, y: victim.y, vx: rand(-120, 120), vy: rand(-160, 40), t: 0, c: victim.color });
     by.len += 30 + victim.len * 0.15;
     by.cuts++;
-    if (by.isPlayer) { toast('Cut loose: ' + victim.name); beep(660, 160, 'triangle', 0.07, 990); }
+    if (by.isPlayer) { toast(`Cut loose: ${victim.name}. Catch the kite! ${RIBBONS[victim.kind].icon}`); beep(660, 160, 'triangle', 0.07, 990); }
     else if (victim.isPlayer) beep(240, 500, 'sawtooth', 0.07, 60);
+  }
+
+  // A deadly cut on a kite with a ribbon: the ribbon goes instead, and anyone can catch it.
+  function spare(victim, at, by) {
+    const kind = victim.tied.pop(), r = RIBBONS[kind];
+    victim.bows[kind]--;
+    victim.spared = 2;
+    const p = victim.trail[Math.min(at, victim.trail.length - 1)];
+    setLoose(p.x, p.y, kind, victim.color);
+    snip(victim, Math.max(at, 6), by);
+    if (victim.isPlayer) { toast(`${by.name} cut you! Your ${r.icon} ${r.name} ribbon saved you`, 2.6); paintBows(); }
+    else if (by.isPlayer) toast(`${victim.name} lost a ribbon. Catch it! ${r.icon}`, 2.2);
   }
 
   function snip(victim, at, by) {
@@ -220,6 +283,7 @@
 
     for (const k of kites) {
       if (!k.alive) continue;
+      if (k.spared > 0) k.spared -= dt;
       let want;
       if (k.isPlayer) {
         want = Math.atan2(steer.y, steer.x);
@@ -234,10 +298,10 @@
       let d = want - k.ang;
       while (d > Math.PI) d -= Math.PI * 2;
       while (d < -Math.PI) d += Math.PI * 2;
-      const maxTurn = TURN * dt;
+      const maxTurn = turnOf(k) * dt;
       k.ang += Math.max(-maxTurn, Math.min(maxTurn, d));
 
-      const v = k.boost ? BOOST_SPEED : SPEED;
+      const v = (k.boost ? BOOST_SPEED : SPEED) * speedOf(k);
       if (k.boost) k.len = Math.max(MIN_LEN, k.len - BOOST_COST * dt);
       k.px = k.x; k.py = k.y;
       k.x += Math.cos(k.ang) * v * dt;
@@ -253,9 +317,10 @@
       }
 
       // Wind streaks.
+      const reach = reachOf(k) * reachOf(k);
       for (let i = streaks.length - 1; i >= 0; i--) {
         const s = streaks[i];
-        if (dist2(s.x, s.y, k.x, k.y) < 26 * 26) {
+        if (dist2(s.x, s.y, k.x, k.y) < reach) {
           streaks.splice(i, 1);
           k.len += STREAK_GAIN;
           if (k.isPlayer) beep(880 + Math.random() * 200, 60, 'sine', 0.035);
@@ -264,19 +329,32 @@
     }
     while (streaks.length < STREAKS) addStreak();
 
+    // Kites on the loose: they drift, and the first kite to touch one ties its ribbon on.
+    for (let i = loose.length - 1; i >= 0; i--) {
+      const d = loose[i];
+      d.t -= dt; d.x += d.vx * dt; d.y += d.vy * dt;
+      if (Math.hypot(d.x, d.y) > ARENA - 60) { d.vx = -d.x * 0.02; d.vy = -d.y * 0.02; }
+      let who = null, wd = 40 * 40;
+      if (d.life - d.t > 0.35) for (const k of kites) { if (!k.alive) continue; const q = dist2(k.x, k.y, d.x, d.y); if (q < wd) { wd = q; who = k; } }
+      if (who) tie(who, d);
+      if (who || d.t <= 0) loose.splice(i, 1);
+    }
+    strayT -= dt;
+    if (strayT <= 0) { strayT = 5; if (loose.length < 3) strayKite(); }
+
     // Cuts: a kite that crosses another kite's string this frame cuts it there.
     if (elapsed > SAFE_SECONDS) {
       for (const a of kites) {
         if (!a.alive) continue;
         for (const b of kites) {
-          if (b === a || !b.alive || b.trail.length < 3) continue;
+          if (b === a || !b.alive || b.spared > 0 || b.trail.length < 3) continue;
           // Quick reject: is A anywhere near B's string?
           const reach = b.len + 40;
           if (dist2(a.x, a.y, b.x, b.y) > reach * reach) continue;
           const t = b.trail;
           for (let i = 1; i < t.length - 1; i++) {
             if (crosses(a.px, a.py, a.x, a.y, t[i].x, t[i].y, t[i + 1].x, t[i + 1].y)) {
-              if (i * STEP < Math.max(45, b.len * KILL_ZONE)) cutLoose(b, a);
+              if (i * STEP < zoneOf(b)) { if (b.tied.length) spare(b, i, a); else cutLoose(b, a); }
               else snip(b, i, a);
               break;
             }
@@ -302,6 +380,8 @@
 
   function finish(won, text) {
     running = false;
+    rounds++; save('-rounds', String(rounds));
+    paintTip();
     const rank = kites.filter((k) => k.alive && k.len > player.len).length + 1;
     const score = Math.round(player.len);
     const newBest = score > best;
@@ -314,11 +394,28 @@
   }
 
   // ---------- HUD ----------
-  function toast(text) {
+  let caught = false; // has the player caught a kite this round?
+  function paintBows() {
+    $('bows').innerHTML = RIBBONS.map((r, i) => `<div class="${player.bows[i] ? 'on' : ''}" style="--c:${r.c}"><i>${r.icon}</i><span>${r.name}</span><b>${[0, 1, 2].map((n) => `<u${n < player.bows[i] ? ' class="f"' : ''}></u>`).join('')}</b></div>`).join('');
+  }
+  // Short tips while you fly your first two rounds.
+  let rounds = Number(load('-rounds') || 0);
+  function paintTip() {
+    const touch = matchMedia('(hover: none)').matches;
+    let tip = '';
+    if (running && player.alive && rounds < 2) {
+      if (elapsed < 5) tip = touch ? 'Drag anywhere to steer. Fly through the white wind to grow your string.' : 'Point with the mouse to steer. Fly through the white wind to grow your string.';
+      else if (!caught && elapsed < 24) tip = 'Catch a loose kite: its ribbon gives a power and saves you from one cut.';
+      else if (player.cuts < 1 && elapsed < 45) tip = 'Fly across the thick white part of a rival string to cut that kite loose. Guard your own!';
+    }
+    $('tip').textContent = tip;
+    $('tip').hidden = !tip;
+  }
+  function toast(text, seconds = 1.6) {
     const el = $('toast');
     el.textContent = text;
     el.classList.add('show');
-    toastTimer = 1.6;
+    toastTimer = seconds;
   }
 
   function updateBoard() {
@@ -331,6 +428,7 @@
     const t = Math.max(0, Math.ceil(timeLeft));
     $('time').textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
     $('left').textContent = alive.length + ' kites';
+    paintTip();
   }
 
   // ---------- Drawing ----------
@@ -409,7 +507,15 @@
     for (const k of kites) {
       if (!k.alive || k.trail.length < 2) continue;
       const t = k.trail;
-      const zone = Math.max(45, k.len * KILL_ZONE) / STEP;
+      const zone = zoneOf(k) / STEP;
+      // The part near the kite that cuts it loose has a thick white edge, so you know where to aim.
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = '#fff';
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(k.x, k.y);
+      for (let i = 0; i < Math.min(t.length, zone); i++) ctx.lineTo(t[i].x, t[i].y);
+      ctx.stroke();
       ctx.lineWidth = k.isPlayer ? 3.2 : 2.4;
       ctx.strokeStyle = k.color;
       ctx.globalAlpha = 0.95;
@@ -417,27 +523,45 @@
       ctx.moveTo(k.x, k.y);
       for (let i = 0; i < t.length; i++) ctx.lineTo(t[i].x, t[i].y);
       ctx.stroke();
-      // The part near the kite that cuts it loose is drawn brighter, so you know where to aim.
-      ctx.lineWidth = 1.2;
-      ctx.strokeStyle = '#fff';
-      ctx.globalAlpha = 0.8;
-      ctx.beginPath();
-      ctx.moveTo(k.x, k.y);
-      for (let i = 0; i < Math.min(t.length, zone); i++) ctx.lineTo(t[i].x, t[i].y);
-      ctx.stroke();
       ctx.globalAlpha = 1;
+      // The ribbons it has tied on, one bow each, just behind the kite.
+      for (let i = 0; i < k.tied.length; i++) {
+        const q = t[4 + i * 3];
+        if (!q) break;
+        const n = t[3 + i * 3], a = Math.atan2(n.y - q.y, n.x - q.x) + Math.PI / 2, s = k.isPlayer ? 9 : 7;
+        ctx.fillStyle = RIBBONS[k.tied[i]].c;
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
+        ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(a);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(s, -s * 0.6); ctx.lineTo(s, s * 0.6); ctx.closePath(); ctx.moveTo(0, 0); ctx.lineTo(-s, -s * 0.6); ctx.lineTo(-s, s * 0.6); ctx.closePath();
+        ctx.fill(); ctx.stroke(); ctx.restore();
+      }
       // A bow at the end of the string.
       const e = t[t.length - 1];
       ctx.fillStyle = k.color;
       ctx.beginPath(); ctx.arc(e.x, e.y, 4.5, 0, 7); ctx.fill();
     }
-    ctx.font = '700 13px system-ui, sans-serif';
     ctx.textAlign = 'center';
+    // Kites on the loose, tumbling, ringed in their ribbon's colour.
+    for (const d of loose) {
+      if (Math.abs(d.x - cam.x) > halfW + 40 || Math.abs(d.y - cam.y) > halfH + 40) continue;
+      const r = RIBBONS[d.kind], left = d.t / d.life;
+      ctx.globalAlpha = d.t < 3 ? 0.45 + 0.55 * Math.abs(Math.sin(d.t * 5)) : 1;
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.beginPath(); ctx.arc(d.x, d.y, 36, 0, 7); ctx.fill();
+      ctx.strokeStyle = r.c; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(d.x, d.y, 36, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left); ctx.stroke();
+      drawKite({ x: d.x, y: d.y, ang: -Math.PI / 2 + Math.sin(now / 420 + d.sway) * 0.7, color: d.color }, 1);
+      ctx.font = '800 14px system-ui, sans-serif';
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.fillStyle = '#12304f';
+      ctx.strokeText(`${r.icon} ${r.name}`, d.x, d.y + 56); ctx.fillText(`${r.icon} ${r.name}`, d.x, d.y + 56);
+      ctx.globalAlpha = 1;
+    }
+    ctx.font = '700 13px system-ui, sans-serif';
     for (const k of kites) {
       if (!k.alive) continue;
       drawKite(k, k.isPlayer ? 1.15 : 1);
       ctx.fillStyle = 'rgba(10,40,80,0.85)';
-      ctx.fillText(k.name, k.x, k.y - 30);
+      ctx.fillText(k.isPlayer ? k.name : `${RIBBONS[k.kind].icon} ${k.name}`, k.x, k.y - 30);
     }
     for (const p of puffs) {
       ctx.globalAlpha = Math.max(0, 1 - p.t / 1.2);
@@ -447,14 +571,34 @@
     ctx.globalAlpha = 1;
 
     // Shield ring while nobody can be cut.
+    if (running && player.alive && player.spared > 0) {
+      ctx.strokeStyle = '#ffd21f'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(player.x, player.y, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * player.spared); ctx.stroke();
+    }
     if (running && elapsed < SAFE_SECONDS && player.alive) {
       ctx.strokeStyle = 'rgba(255,255,255,0.9)';
       ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(player.x, player.y, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - elapsed / SAFE_SECONDS)); ctx.stroke();
     }
 
-    // Minimap.
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    // An arrow to the nearest loose kite you can't see.
+    if (running && player.alive) {
+      let near = null, nd = 1500 * 1500;
+      for (const d of loose) { const q = dist2(d.x, d.y, player.x, player.y); if (q < nd) { nd = q; near = d; } }
+      if (near) {
+        const dx = (near.x - cam.x) * zoom, dy = (near.y - cam.y) * zoom;
+        if (Math.abs(dx) > W / 2 - 20 || Math.abs(dy) > H / 2 - 20) {
+          const a = Math.atan2(dy, dx), R = Math.min(W, H) * 0.3, x = W / 2 + Math.cos(a) * R, y = H / 2 + Math.sin(a) * R, r = RIBBONS[near.kind];
+          ctx.fillStyle = r.c; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+          ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+          ctx.beginPath(); ctx.moveTo(30, 0); ctx.lineTo(14, -11); ctx.lineTo(14, 11); ctx.closePath(); ctx.stroke(); ctx.fill(); ctx.restore();
+          ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = r.c; ctx.stroke();
+          ctx.font = '16px system-ui, sans-serif'; ctx.fillStyle = '#12304f'; ctx.fillText(r.icon, x, y + 6);
+        }
+      }
+    }
+    // Minimap.
     // The touch joystick, shown where the finger is steering from.
     if (stick && running) {
       ctx.strokeStyle = 'rgba(255,255,255,0.7)';
@@ -466,6 +610,7 @@
     const mr = Math.min(52, W * 0.11), mx = W - mr - 12, my = H - mr - 14 - (matchMedia('(hover: none)').matches ? 104 : 0);
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
     ctx.beginPath(); ctx.arc(mx, my, mr, 0, 7); ctx.fill();
+    for (const d of loose) { ctx.fillStyle = RIBBONS[d.kind].c; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(mx + (d.x / ARENA) * mr, my + (d.y / ARENA) * mr, 3.5, 0, 7); ctx.fill(); ctx.stroke(); }
     for (const k of kites) {
       if (!k.alive) continue;
       ctx.fillStyle = k.isPlayer ? '#ff2a1a' : 'rgba(18,48,79,0.75)';
@@ -580,6 +725,7 @@
     get state() { return { running, paused, timeLeft, elapsed, alive: kites.filter((k) => k.alive).length, len: player.len, cuts: player.cuts, playerAlive: player.alive }; },
     kites: () => kites,
     streaks: () => streaks,
+    loose: () => loose,
     aim: (dx, dy, boost) => { steer.x = dx; steer.y = dy; boosting = !!boost; },
     tick: (dt) => { if (running) step(dt); },
   };
