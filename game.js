@@ -737,7 +737,7 @@
   window.addEventListener('pointercancel', endStick);
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space') { boosting = boostKey = true; e.preventDefault(); }
-    if (e.code === 'Enter' && !running) newRound();
+    if (e.code === 'Enter' && !running && !e.target.closest?.('[data-sky]')) newRound(); // on a sky, Enter picks it
     if ((e.code === 'Escape' || e.code === 'KeyP') && running && !e.repeat) { if (paused) resume(); else pause(); }
   });
   window.addEventListener('keyup', (e) => { if (e.code === 'Space') boosting = boostKey = false; });
@@ -782,7 +782,7 @@
 
   $('play').addEventListener('click', newRound);
   $('again').addEventListener('click', newRound);
-  for (const id of ['skies', 'skies2']) $(id).addEventListener('click', (e) => { const b = e.target.closest('[data-sky]'); if (b) pickSky(Number(b.dataset.sky)); });
+  for (const id of ['skies', 'skies2']) $(id).addEventListener('click', (e) => { const b = e.target.closest('[data-sky]'); if (!b) return; pickSky(Number(b.dataset.sky)); if (e.detail === 0) $(id).children[sky].focus(); });
   paintSkies();
 
   // ---------- Boot ----------
