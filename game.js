@@ -631,7 +631,9 @@
       if (!k.alive) continue;
       drawKite(k, k.isPlayer ? 1.15 : 1);
       ctx.fillStyle = 'rgba(10,40,80,0.85)';
-      ctx.fillText(k.isPlayer ? k.name : `${RIBBONS[k.kind].icon} ${k.name}`, k.x, k.y - 30);
+      const label = k.isPlayer ? k.name : `${RIBBONS[k.kind].icon} ${k.name}`;
+      if (inStorm(k)) { ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 4; ctx.strokeText(label, k.x, k.y - 30); }
+      ctx.fillText(label, k.x, k.y - 30);
     }
     for (const p of puffs) {
       ctx.globalAlpha = Math.max(0, 1 - p.t / 1.2);
