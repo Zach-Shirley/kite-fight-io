@@ -1,6 +1,6 @@
 # Kite Fight.io
 
-**Status: playable v1.1** (built 2026-12-18). One arena, bots only.
+**Status: playable v1.2** (December 2026). Three skies, bots only.
 
 **Play:** https://zach-shirley.github.io/kite-fight-io/
 
@@ -8,6 +8,10 @@ An original .io-style arena game. You fly a kite in a round sky against 24 bot k
 
 ## How to play
 
+- **Pick a sky.** Each has one rule of its own and keeps its own best string.
+  - Blue Sky: calm and open, the first game unchanged.
+  - Wind Rivers: two rings of wind, one each way round, carry any kite in them for free. About half of all wind streaks appear there.
+  - Storm Front: after 10 seconds a storm closes in from the rim. Outside the calm part your string burns, and new streaks only appear inside it.
 - **Steer** with the mouse: the kite flies toward the pointer. On a touch screen, drag anywhere like a joystick.
 - **Cut:** fly your kite across a rival's string.
   - Cross the thick white part near their kite (the first 22% of the string) and they are cut loose and out of the round.
@@ -33,7 +37,7 @@ python -m http.server 8080
 
 ## Verification
 
-All testing was muted. `node tests/ribbons.mjs` runs the real game without a browser and checks the loose kites and ribbons. The other checks below were run in a browser with a scripted pilot that drives the real game through a test hook (`window.__kite`), which can advance a round faster than real time.
+All testing was muted. `node tests/ribbons.mjs` runs the real game without a browser and checks the loose kites, the ribbons and the three skies. The other checks below were run in a browser with a scripted pilot that drives the real game through a test hook (`window.__kite`), which can advance a round faster than real time.
 
 **v1.1 (2026-12-18):**
 - **Full rounds:** 120 rounds were flown to their end by two scripted pilots (one that hunts strings, one that dodges and collects). All four endings were reached and showed the right screen:
@@ -51,7 +55,7 @@ All testing was muted. `node tests/ribbons.mjs` runs the real game without a bro
 ## Known limitations
 
 - Bots only; there is no online multiplayer.
-- One arena and one mode.
+- Three skies, one round length.
 - Bots are simple: they chase wind streaks, attack strings near them and dodge sometimes.
 - Best string length is saved in the browser (`kite-fight-io-best`), along with the mute setting.
 

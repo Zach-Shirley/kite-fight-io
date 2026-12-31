@@ -39,6 +39,17 @@
   const reachOf = (k) => 26 + 20 * k.bows[2];
   const turnOf = (k) => TURN * (1 + 0.22 * k.bows[3]);
 
+  // Three skies, one rule each. Blue Sky is the first game, and keeps its old saved best.
+  const SKIES = [
+    { id: '', name: 'Blue Sky', line: 'Calm and open', go: 'Longest string after 3 minutes wins.' },
+    { id: '-rivers', name: 'Wind Rivers', line: 'Ride the fast wind', go: 'Rivers of wind carry you fast and hold the most string. Rivals want it too.' },
+    { id: '-storm', name: 'Storm Front', line: 'The sky closes in', go: 'Stay in the calm: the storm closes in and burns your string.' },
+  ];
+  const RIVERS = [{ r: 620, dir: 1 }, { r: 1230, dir: -1 }]; // rings of wind, one each way round
+  const RIVER_HALF = 95, RIVER_FLOW = 150;
+  const STORM_FROM = 10, STORM_TO = 160, STORM_END = 450; // seconds, seconds, last calm radius
+  const STORM_BURN = 24; // string per second outside the calm
+
   const COLORS = ['#ff5a4d', '#ffb02e', '#35c46a', '#9b6bff', '#ff6fb5', '#12b5c9', '#f5e04a', '#ff8a3d', '#5d7bff', '#3fd1a0', '#e0457b', '#8fd14f'];
   const NAMES = ['Gale', 'Zephyr', 'Squall', 'Breezy', 'Updraft', 'Mistral', 'Sirocco', 'Tailwind', 'Gusty', 'Nimbus', 'Cirrus', 'Drift', 'Whirl', 'Skylark', 'Swift', 'Kestrel', 'Windy', 'Loft', 'Soar', 'Thermal', 'Flutter', 'Ribbon', 'Dart', 'Swoop', 'Halo', 'Vane', 'Pennant', 'Streamer'];
 
@@ -52,7 +63,10 @@
   // Storage can be blocked (private windows, strict settings); the game then plays on without saving.
   const load = (k) => { try { return localStorage.getItem(KEY + k); } catch { return null; } };
   const save = (k, v) => { try { localStorage.setItem(KEY + k, v); } catch { /* storage blocked */ } };
-  let best = Number(load('-best') || 0);
+  let sky = Math.max(0, SKIES.findIndex((s) => s.id === (load('-sky') || '')));
+  const bestOf = (i) => Number(load('-best' + SKIES[i].id) || 0);
+  let best = bestOf(sky);
+  let calm = ARENA; // how far out the sky is safe; only the storm shrinks it
   let muted = load('-muted') === '1';
 
   const rand = (a, b) => a + Math.random() * (b - a);
@@ -90,7 +104,8 @@
 
   function spawnPoint() {
     const a = rand(0, Math.PI * 2);
-    const r = Math.sqrt(Math.random()) * (ARENA - 200);
+    let r = Math.sqrt(Math.random()) * Math.max(calm - 200, calm * 0.8);
+    if (sky === 1 && Math.random() < 0.5) { const q = RIVERS[Math.random() < 0.35 ? 0 : 1]; r = q.r + rand(-0.8, 0.8) * RIVER_HALF; }
     return { x: Math.cos(a) * r, y: Math.sin(a) * r };
   }
 
@@ -142,6 +157,9 @@
   }
 
   function newRound() {
+    calm = ARENA;
+    best = bestOf(sky);
+    stormTold = false;
     kites = [];
     loose = [];
     strayT = 5;
@@ -189,7 +207,7 @@
   function think(k) {
     k.think = rand(0.18, 0.4);
     const edge = Math.hypot(k.x, k.y);
-    if (edge > ARENA - 260) { k.tx = k.x * 0.3; k.ty = k.y * 0.3; k.boost = false; return; }
+    if (edge > calm - Math.min(260, calm * 0.2)) { k.tx = k.x * 0.3; k.ty = k.y * 0.3; k.boost = false; return; }
 
     // Danger: a rival's kite close to the part of my string that would cut me loose.
     let flee = null;
@@ -244,6 +262,9 @@
   }
 
   // ---------- Simulation ----------
+  let stormTold = false;
+  const riverAt = (r) => sky === 1 ? RIVERS.find((q) => Math.abs(r - q.r) < RIVER_HALF) : undefined;
+  const inStorm = (k) => sky === 2 && Math.hypot(k.x, k.y) > calm;
   function cutLoose(victim, by) {
     victim.alive = false;
     setLoose(victim.x, victim.y, victim.kind, victim.color);
@@ -280,6 +301,10 @@
   function step(dt) {
     elapsed += dt;
     timeLeft -= dt;
+    if (sky === 2) {
+      calm = ARENA + (STORM_END - ARENA) * Math.max(0, Math.min(1, (elapsed - STORM_FROM) / (STORM_TO - STORM_FROM)));
+      if (!stormTold && elapsed > STORM_FROM) { stormTold = true; toast('⛈️ The storm is closing in!', 2.6); beep(90, 700, 'sawtooth', 0.05, 45); }
+    }
 
     for (const k of kites) {
       if (!k.alive) continue;
@@ -307,6 +332,10 @@
       k.px = k.x; k.py = k.y;
       k.x += Math.cos(k.ang) * v * dt;
       k.y += Math.sin(k.ang) * v * dt;
+      // A river of wind carries whoever is in it, for free.
+      const from = Math.hypot(k.x, k.y), river = riverAt(from);
+      if (river && from > 1) { const f = (RIVER_FLOW * river.dir * dt) / from, x = k.x; k.x -= k.y * f; k.y += x * f; }
+      if (inStorm(k)) { k.len = Math.max(MIN_LEN, k.len - STORM_BURN * dt); trimTrail(k); }
       // The sky is round: the rim holds kites in.
       const r = Math.hypot(k.x, k.y);
       if (r > ARENA) { k.x *= ARENA / r; k.y *= ARENA / r; }
@@ -386,10 +415,11 @@
     const rank = kites.filter((k) => k.alive && k.len > player.len).length + 1;
     const score = Math.round(player.len);
     const newBest = score > best;
-    if (newBest) { best = score; save('-best', String(best)); }
+    if (newBest) { best = score; save('-best' + SKIES[sky].id, String(best)); }
+    paintSkies();
     $('endTitle').textContent = won ? 'You win!' : player.alive ? 'Round over' : 'Cut loose';
     $('endText').textContent = `${text} String ${score}, ${player.cuts} cut${player.cuts === 1 ? '' : 's'}${player.alive && kites.filter((k) => k.alive).length > 1 ? `, rank ${rank} of ${kites.filter((k) => k.alive).length} still flying` : ''}.`;
-    $('endBest').textContent = (newBest ? 'New best string: ' : 'Best string: ') + best;
+    $('endBest').textContent = `${newBest ? 'New best' : 'Best'} in ${SKIES[sky].name}: ${best}`;
     if (won) [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 220, 'triangle', 0.06), i * 130));
     endTimer = setTimeout(() => { $('end').hidden = false; }, won ? 500 : 900);
   }
@@ -400,12 +430,28 @@
   function paintBows() {
     $('bows').innerHTML = RIBBONS.map((r, i) => `<div class="${player.bows[i] ? 'on' : ''}" style="--c:${r.c}"><i>${r.icon}</i><span>${r.name}</span><b>${[0, 1, 2].map((n) => `<u${n < player.bows[i] ? ' class="f"' : ''}></u>`).join('')}</b></div>`).join('');
   }
+  // The sky picker, on the start card and the end card: a small picture of each sky.
+  const PICS = [
+    '<circle cx="30" cy="22" r="7"/><circle cx="40" cy="19" r="9"/><circle cx="50" cy="23" r="7"/><circle cx="66" cy="38" r="5"/><circle cx="74" cy="36" r="7"/>',
+    '<g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"><path d="M8 18q21-14 42 0t42 0"/><path d="M8 38q21-14 42 0t42 0"/></g>',
+    '<path fill="#33415f" fill-rule="evenodd" d="M0 0h100v54H0zM50 7a20 20 0 1 0 .1 0z"/><path fill="#ffd21f" d="M16 10l-9 18h7l-4 16 12-21h-8l7-13zM88 10l-9 18h7l-4 16 12-21h-8l7-13z"/>',
+  ];
+  function paintSkies() {
+    const html = SKIES.map((s, i) => `<button type="button" data-sky="${i}" class="${i === sky ? 'on' : ''}" aria-pressed="${i === sky}"><svg viewBox="0 0 100 54" aria-hidden="true" fill="#fff">${PICS[i]}</svg><b>${s.name}</b><span>${s.line}</span></button>`).join('');
+    $('skies').innerHTML = html; $('skies2').innerHTML = html;
+    $('goal').textContent = $('goal2').textContent = SKIES[sky].go;
+    const b = bestOf(sky);
+    $('best').textContent = b ? `Best in ${SKIES[sky].name}: ${b}` : '';
+  }
+  function pickSky(i) { if (running || !SKIES[i]) return; sky = i; save('-sky', SKIES[i].id); paintSkies(); }
   // Short tips while you fly your first two rounds.
   let rounds = Number(load('-rounds') || 0);
   function paintTip() {
     const touch = matchMedia('(hover: none)').matches;
     let tip = '';
-    if (running && player.alive && rounds < 2) {
+    if (running && player.alive && inStorm(player)) tip = '⛈️ The storm is burning your string! Fly back to the calm.';
+    else if (running && player.alive && sky === 1 && !best && elapsed < 9) tip = 'Fly into the pale river: it carries you fast, for free.';
+    else if (running && player.alive && rounds < 2) {
       if (elapsed < 5) tip = touch ? 'Drag anywhere to steer. Fly through the white wind to grow your string.' : 'Point with the mouse to steer. Fly through the white wind to grow your string.';
       else if (!caught && elapsed < 24) tip = 'Catch a loose kite: its ribbon gives a power and saves you from one cut.';
       else if (player.cuts < 1 && elapsed < 45) tip = 'Fly across the thick white part of a rival string to cut that kite loose. Guard your own!';
@@ -484,6 +530,27 @@
     ctx.translate(W / 2, H / 2);
     ctx.scale(zoom, zoom);
     ctx.translate(-cam.x, -cam.y);
+
+    // Rivers of wind: a pale band with arrows streaming along it.
+    if (sky === 1) for (const q of RIVERS) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.26)'; ctx.lineWidth = RIVER_HALF * 2;
+      ctx.beginPath(); ctx.arc(0, 0, q.r, 0, 7); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      const n = Math.round(q.r / 22);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + (q.dir * flowT * RIVER_FLOW) / q.r, rr = q.r + ((i % 3) - 1) * 52, x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+        if (Math.abs(x - cam.x) > W / 2 / zoom + 40 || Math.abs(y - cam.y) > H / 2 / zoom + 40) continue;
+        ctx.save(); ctx.translate(x, y); ctx.rotate(a + (q.dir * Math.PI) / 2);
+        ctx.beginPath(); ctx.moveTo(-8, -10); ctx.lineTo(5, 0); ctx.lineTo(-8, 10); ctx.stroke(); ctx.restore();
+      }
+    }
+    // The storm: dark outside the calm, with a bright edge.
+    if (sky === 2) {
+      ctx.fillStyle = 'rgba(32,38,66,0.62)';
+      ctx.beginPath(); ctx.arc(0, 0, ARENA + 1600, 0, Math.PI * 2); ctx.closePath(); ctx.moveTo(calm, 0); ctx.arc(0, 0, calm, 0, Math.PI * 2); ctx.fill('evenodd');
+      ctx.strokeStyle = '#ffd21f'; ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.arc(0, 0, calm, 0, 7); ctx.stroke();
+    }
 
     // The rim of the sky.
     ctx.strokeStyle = 'rgba(255,255,255,0.75)';
@@ -613,6 +680,8 @@
     const mr = Math.min(52, W * 0.11), mx = W - mr - 12, my = H - mr - 14 - (matchMedia('(hover: none)').matches ? 104 : 0);
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
     ctx.beginPath(); ctx.arc(mx, my, mr, 0, 7); ctx.fill();
+    if (sky === 1) for (const q of RIVERS) { ctx.strokeStyle = 'rgba(47,127,214,0.45)'; ctx.lineWidth = (RIVER_HALF * 2 * mr) / ARENA; ctx.beginPath(); ctx.arc(mx, my, (q.r / ARENA) * mr, 0, 7); ctx.stroke(); }
+    if (sky === 2) { ctx.fillStyle = 'rgba(32,38,66,0.6)'; ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.closePath(); ctx.moveTo(mx + (calm / ARENA) * mr, my); ctx.arc(mx, my, (calm / ARENA) * mr, 0, Math.PI * 2); ctx.fill('evenodd'); }
     for (const d of loose) { ctx.fillStyle = RIBBONS[d.kind].c; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(mx + (d.x / ARENA) * mr, my + (d.y / ARENA) * mr, 3.5, 0, 7); ctx.fill(); ctx.stroke(); }
     for (const k of kites) {
       if (!k.alive) continue;
@@ -622,10 +691,12 @@
   }
 
   // ---------- Loop ----------
+  let flowT = 0; // moves the arrows in the rivers
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    if (!paused) flowT += dt;
     if (running && !paused) {
       step(dt);
       boardTimer -= dt;
@@ -709,7 +780,8 @@
 
   $('play').addEventListener('click', newRound);
   $('again').addEventListener('click', newRound);
-  $('best').textContent = best ? 'Best string: ' + best : '';
+  for (const id of ['skies', 'skies2']) $(id).addEventListener('click', (e) => { const b = e.target.closest('[data-sky]'); if (b) pickSky(Number(b.dataset.sky)); });
+  paintSkies();
 
   // ---------- Boot ----------
   window.addEventListener('resize', resize);
@@ -729,6 +801,7 @@
     kites: () => kites,
     streaks: () => streaks,
     loose: () => loose,
+    pickSky, get calm() { return calm; }, get sky() { return sky; },
     aim: (dx, dy, boost) => { steer.x = dx; steer.y = dy; boosting = !!boost; },
     tick: (dt) => { if (running) step(dt); },
   };

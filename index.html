@@ -47,8 +47,14 @@
   .alt { width: 100%; margin-top: 10px; padding: 12px; border: 2px solid #d6e4f3; border-radius: 16px; background: #fff; color: var(--ink); font-size: 16px; font-weight: 700; cursor: pointer; }
   .alt[hidden] { display: none; }
   .logo { width: 84px; height: 84px; }
+  .skies { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0 8px; }
+  .skies button { display: flex; flex-direction: column; align-items: center; padding: 0 0 8px; border: 3px solid #d6e4f3; border-radius: 14px; background: #fff; color: var(--ink); font: inherit; overflow: hidden; cursor: pointer; }
+  .skies button.on { border-color: var(--accent); }
+  .skies svg { display: block; width: 100%; background: linear-gradient(#2a74d0, #8ec8f4); }
+  .skies b { display: block; margin-top: 6px; font-size: 14px; line-height: 1.15; } .skies span { display: block; padding: 2px 4px 0; font-size: 12px; line-height: 1.2; opacity: 0.75; }
+  .card .goal { min-height: 2.7em; margin: 0 0 10px; font-size: 14.5px; line-height: 1.35; }
   @media (max-width: 520px) { #toast { top: calc(190px + env(safe-area-inset-top)); width: max-content; max-width: calc(100vw - 24px); white-space: normal; text-align: center; font-size: 16px; line-height: 1.25; } #tip { bottom: calc(200px + env(safe-area-inset-bottom)); max-width: calc(100vw - 40px); font-size: 14px; } }
-  @media (max-height: 480px) { .card { padding: 14px 20px; } .logo { width: 44px; height: 44px; } .card h1 { font-size: 30px; margin: 2px 0; } #tip { bottom: 14px; font-size: 13px; } }
+  @media (max-height: 480px) { .card { width: min(560px, 100%); padding: 10px 20px; } .logo { display: none; } .card h1 { font-size: 26px; margin: 0; } .card p { margin: 3px 0; } .skies { margin: 6px 0 4px; } .skies svg { height: 44px; } .card .goal { min-height: 0; margin: 0 0 6px; } .go { padding: 10px; } .alt { padding: 7px; margin-top: 6px; } .card small { margin-top: 5px; } #tip { bottom: 14px; font-size: 13px; } }
   @media (max-width: 520px) { #board { font-size: 11px; min-width: 112px; padding: 6px 9px; } #stats b, #clock b { font-size: 17px; } }
 </style>
 </head>
@@ -68,7 +74,8 @@
     <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 4 54 26 32 60 10 26z" fill="#ff5a4d" /><path d="M32 4 54 26 32 26z" fill="#ff8f85" /><path d="M32 4v56M10 26h44" stroke="#fff" stroke-width="2.5" /></svg>
     <h1>Kite <span>Fight</span>.io</h1>
     <p>Cut rival strings and guard your own.</p>
-    <p style="margin-bottom: 16px">The longest string after 3 minutes wins.</p>
+    <div class="skies" id="skies"></div>
+    <p class="goal" id="goal"></p>
     <button class="go" id="play">Fly</button>
     <button class="alt fs-btn" hidden>⛶ Full screen</button>
     <small id="best"></small>
@@ -78,6 +85,8 @@
   <div class="card">
     <h1 id="endTitle">Cut loose</h1>
     <p id="endText"></p>
+    <div class="skies" id="skies2"></div>
+    <p class="goal" id="goal2"></p>
     <button class="go" id="again">Fly again</button>
     <small id="endBest"></small>
   </div>

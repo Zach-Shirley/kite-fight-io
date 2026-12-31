@@ -49,6 +49,12 @@ if (process.argv[1] && here.toLowerCase() === fileURLToPath(new URL('file:///' +
     ok('a ribbon saves you from a deadly cut and comes loose', me.alive && me.tied.length === 0 && me.bows[0] === 0 && g.api.loose().some((d) => d.kind === 0)); }
   { const g = fresh(5); alone(g); const L = g.api.loose(); L.splice(1); L[0].x = -900; L[0].y = -900; L[0].t = 0.5; for (let i = 0; i < 60; i++) g.api.tick(1 / 60); ok('a loose kite nobody catches is gone in the end', L.length === 0); }
   { const g = fresh(6); for (let i = 0; i < 60 * 60 && g.api.state.running; i++) g.api.tick(1 / 60); ok('rivals catch ribbons too', g.ks.some((k) => !k.isPlayer && k.tied.length > 0)); }
+  const inSky = (i, seed) => { const g = boot(new URL('../game.js', import.meta.url), seed); g.api.pickSky(i); g.play(); return { ...g, ks: g.api.kites(), me: g.api.kites()[0] }; };
+  { const g = inSky(1, 8); alone(g); g.api.loose().length = 0; g.api.streaks().forEach((q) => { q.x = -1500; q.y = 0; }); const me = g.me; me.x = 620; me.y = 0; me.ang = Math.PI / 2; g.api.aim(0, 1);
+    const a = Math.atan2(me.y, me.x); for (let i = 0; i < 30; i++) g.api.tick(1 / 60); ok('a river carries you along it', (Math.atan2(me.y, me.x) - a) * 620 > 140); }
+  { const g = inSky(2, 9); alone(g); const me = g.me; for (let i = 0; i < 60 * 100; i++) { me.x = 0; me.y = 0; g.api.tick(1 / 60); g.api.loose().length = 0; }
+    ok('the storm closes in', g.api.calm < 1100 && g.api.calm > 520); g.ks[1].alive = true; g.api.streaks().forEach((q) => { q.x = 0; q.y = 0; }); me.x = 1500; me.y = 0; me.len = 300; const l = me.len; for (let i = 0; i < 60; i++) g.api.tick(1 / 60); ok('and burns string outside the calm', me.len < l - 15); }
+  { const g = boot(new URL('../game.js', import.meta.url), 10); g.store['kite-fight-io-best'] = '777'; g.api.pickSky(2); ok('each sky keeps its own best', !g.els.best.textContent); g.api.pickSky(0); ok('Blue Sky keeps the old best', g.els.best.textContent.includes('777')); g.play(); g.api.pickSky(1); ok('the sky cannot change mid-round', g.api.sky === 0); }
   console.log(`${n - bad} passed, ${bad} failed`);
   process.exit(bad ? 1 : 0);
 }
