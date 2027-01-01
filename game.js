@@ -23,7 +23,7 @@
   const STREAK_GAIN = 16;
   const STREAKS = 150;
   const SAFE_SECONDS = 3; // nobody can be cut right after the round starts
-  const KILL_ZONE = 0.22; // crossing the first 30% of a string (from the kite) cuts the kite loose
+  const KILL_ZONE = 0.22; // crossing this much of a string (from the kite) cuts the kite loose
 
   // Ribbons: every kite wears one. Cut a kite loose and it drifts down; whoever catches it ties its ribbon on.
   const RIBBONS = [
@@ -33,6 +33,7 @@
     { icon: '🌀', name: 'Nimble', tell: 'you turn tighter', c: '#2fd08a' },
   ];
   const MAX_RIBBON = 3; // of each kind
+  const EASY_ROUNDS = 3; // a new player starts this many rounds with a ribbon on, so the first mistake isn't the end
   const LOOSE_SECONDS = 14; // how long a cut kite drifts before it is gone
   const zoneOf = (k) => Math.max(45, k.len * KILL_ZONE) * (1 - 0.22 * k.bows[1]); // the deadly stretch of a string
   const speedOf = (k) => 1 + 0.07 * k.bows[0];
@@ -167,6 +168,7 @@
     streaks = [];
     puffs = [];
     player = makeKite(0, true);
+    if (rounds < EASY_ROUNDS) { player.bows[1] = 1; player.tied.push(1); toast(`First rounds: a ${RIBBONS[1].icon} ${RIBBONS[1].name} ribbon saves you once`, 3.4); }
     kites.push(player);
     for (let i = 1; i <= BOTS; i++) kites.push(makeKite(i, false));
     for (let i = 0; i < STREAKS; i++) addStreak();

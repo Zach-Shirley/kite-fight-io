@@ -24,7 +24,7 @@ const here = fileURLToPath(import.meta.url);
 if (process.argv[1] && here.toLowerCase() === fileURLToPath(new URL('file:///' + process.argv[1].replace(/\\/g, '/'))).toLowerCase()) {
   let n = 0, bad = 0;
   const ok = (what, v) => { n++; if (!v) { bad++; console.log('FAIL', what); } };
-  const fresh = (seed) => { const g = boot(new URL('../game.js', import.meta.url), seed); g.play(); return { ...g, ks: g.api.kites(), me: g.api.kites()[0] }; };
+  const fresh = (seed) => { const g = boot(new URL('../game.js', import.meta.url), seed); g.play(); const me = g.api.kites()[0]; me.bows[1] = 0; me.tied.length = 0; return { ...g, ks: g.api.kites(), me }; }; // without the first rounds' starting ribbon
   // leave only the player and one far-off rival, in still air
   const alone = (g) => { g.ks.forEach((k, i) => { if (i > 1) k.alive = false; }); const r = g.ks[1]; r.x = 1500; r.y = 0; r.trail.length = 0; r.trail.push({ x: 1500, y: 0 }); return r; };
   const at = (d, k) => { d.x = k.x; d.y = k.y; d.vx = d.vy = 0; d.t = d.life - 1; };
@@ -55,6 +55,8 @@ if (process.argv[1] && here.toLowerCase() === fileURLToPath(new URL('file:///' +
   { const g = inSky(2, 9); alone(g); const me = g.me; for (let i = 0; i < 60 * 100; i++) { me.x = 0; me.y = 0; g.api.tick(1 / 60); g.api.loose().length = 0; }
     ok('the storm closes in', g.api.calm < 1100 && g.api.calm > 520); g.ks[1].alive = true; g.api.streaks().forEach((q) => { q.x = 0; q.y = 0; }); me.x = 1500; me.y = 0; me.len = 300; const l = me.len; for (let i = 0; i < 60; i++) g.api.tick(1 / 60); ok('and burns string outside the calm', me.len < l - 15); }
   { const g = boot(new URL('../game.js', import.meta.url), 10); g.store['kite-fight-io-best'] = '777'; g.api.pickSky(2); ok('each sky keeps its own best', !g.els.best.textContent); g.api.pickSky(0); ok('Blue Sky keeps the old best', g.els.best.textContent.includes('777')); g.play(); g.api.pickSky(1); ok('the sky cannot change mid-round', g.api.sky === 0); }
+  { const g = boot(new URL('../game.js', import.meta.url), 11), had = [], R = g.api; for (let i = 0; i < 4; i++) { g.play(); had.push(R.kites()[0].tied.length); R.kites()[0].alive = false; R.tick(1 / 60); }
+    ok('the first three rounds start with a ribbon on, later ones do not', had.join() === '1,1,1,0'); }
   console.log(`${n - bad} passed, ${bad} failed`);
   process.exit(bad ? 1 : 0);
 }

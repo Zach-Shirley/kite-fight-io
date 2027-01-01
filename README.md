@@ -17,6 +17,7 @@ An original .io-style arena game. You fly a kite in a round sky against 24 bot k
   - Cross the thick white part near their kite (the first 22% of the string) and they are cut loose and out of the round.
   - Cross it further back and you snip the end off. The cut length scatters as wind streaks.
 - **Catch:** a kite that is cut loose drifts for 14 seconds. The first kite to touch it ties its ribbon on, up to three of each kind. A few stray kites drift in as well, and an arrow points to the nearest. The icon by a rival's name shows which ribbon it carries, so you can choose whom to hunt.
+  - In your first three rounds you start with a Strong ribbon already on.
   - Every ribbon also saves you once: a cut that would have ended your flight knocks your newest ribbon off instead, and anyone can catch it. The same goes for rivals.
   - ⚡ Swift: 7% faster each.
   - 🛡️ Strong: the deadly stretch of your string is 22% shorter each.
